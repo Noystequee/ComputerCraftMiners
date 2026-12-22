@@ -1,16 +1,25 @@
--- ComputerCraftMiners | Noystequee | Tortue v2.2 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Tortue v2.3 - CC:Tweaked / CraftOS 1.9
 -- Usage: worker <numero 1-5> <ID du PC central>
 local args={...}
 local slot,pc=tonumber(args[1]),tonumber(args[2])
 local SETTINGS="/quarry-tortue.cfg"
-if not args[1] and fs.exists(SETTINGS) then
+if fs.exists("/fleet.lua") then
+  local fleet=assert(loadfile("/fleet.lua"))()
+  assert(type(fleet)=="table" and type(fleet.workers)=="table" and type(fleet.pc)=="number","fleet.lua invalide")
+  local assigned
+  for i,id in ipairs(fleet.workers) do if id==os.getComputerID() then assigned=i;break end end
+  assert(assigned,"ID non attribue dans /fleet.lua : "..os.getComputerID())
+  if args[1] then
+    assert(slot==assigned and pc==fleet.pc,"ID attribue a T"..assigned.." sur PC "..fleet.pc)
+  else slot,pc=assigned,fleet.pc end
+elseif not args[1] and fs.exists(SETTINGS) then
   local f=assert(fs.open(SETTINGS,"r"))
   local saved=textutils.unserialize(f.readAll());f.close()
   if type(saved)=="table" then slot,pc=saved.slot,saved.pc end
 end
 assert(slot and slot%1==0 and slot>=1 and slot<=5,"Usage: worker <1-5> <ID PC>")
 assert(pc and pc>=0 and pc%1==0,"ID PC requis")
-local P="quarry-v2"
+local P="quarry-v3"
 local LOCK="quarry-worker.lock"
 if fs.exists(LOCK) then
   print("Position non garantie apres arret.")
@@ -321,8 +330,10 @@ local function deploy()
 end
 local function main()
   print("T"..slot.." | PC "..pc.." | ID "..os.getComputerID())
-  print("Attente du PC. Orientation EST obligatoire.")
-  while not ctrl or not ctrl.session do sleep(0.25) end
+  print("Connexion automatique au PC. Orientation EST obligatoire.")
+  -- Les messages COMPLETE d'une ancienne mission ne peuvent jamais redeclencher le minage.
+  while not ctrl or not ctrl.session or ctrl.layer~=0
+      or (ctrl.mode~="RUN" and ctrl.mode~="PAUSE") do sleep(0.25) end
   session=ctrl.session
   cfg=ctrl.config
   local q,r=math.floor(cfg.width/5),cfg.width%5

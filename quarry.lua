@@ -1,9 +1,21 @@
--- ComputerCraftMiners | Noystequee | Quarry v2.2 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Quarry v2.3 - CC:Tweaked / CraftOS 1.9
 -- Usage: quarry [longueur X] [largeur Z] [profondeur]
--- Le deploiement automatique utilise le protocole radio V2.
+-- Identification automatique des cinq tortues, protocole radio V3.
 local args = {...}
-local P = "quarry-v2"
+local P = "quarry-v3"
 local N = 5
+local fleet
+if fs.exists("/fleet.lua") then
+  fleet=assert(loadfile("/fleet.lua"))()
+  assert(type(fleet)=="table" and type(fleet.workers)=="table" and #fleet.workers==N,"fleet.lua requiert cinq IDs")
+  assert(fleet.pc==os.getComputerID(),"Ce PC doit avoir l'ID "..tostring(fleet.pc))
+  local ids={}
+  for i=1,N do
+    local id=fleet.workers[i]
+    assert(type(id)=="number" and id%1==0 and id>=0 and id~=fleet.pc and not ids[id],"ID tortue invalide ou duplique")
+    ids[id]=true
+  end
+end
 local cfg = {x=616,y=71,z=136,cx=607,cy=71,cz=140,
              length=32,width=30,depth=130,placement="compact"}
 -- La configuration personnelle reste intacte lors des mises a jour.
@@ -42,7 +54,12 @@ local mon=peripheral.wrap("top")
 if mon and peripheral.getType("top")=="monitor" then mon.setTextScale(0.5)
 else mon=nil end
 local function clock() return os.clock() end
-local mission=tostring(os.getComputerID())..":"..tostring(os.epoch("utc"))
+local serial=0
+local function newMissionID()
+  serial=serial+1
+  return tostring(os.getComputerID())..":"..tostring(os.epoch("utc"))..":"..serial
+end
+local mission=newMissionID()
 local peers={}
 local stage="IDLE"
 local previous="RUN"
@@ -79,7 +96,17 @@ local function pause(why)
   end
 end
 local function command(c)
-  if c=="s" and stage=="IDLE" then
+  if c=="s" and stage=="COMPLETE" then
+    for i=1,N do
+      if not online(peers[i] and peers[i].nextReady) then
+        note="Attente du service automatique T"..i;return
+      end
+    end
+    for i=1,N do peers[i]=peers[i].nextReady end
+    mission=newMissionID();stage="IDLE";previous="RUN";layer=0;deploySlot=nil;owner=nil;grantSeq=nil
+    note="Nouvelle mission prete. Verifier le placement."
+    return
+  elseif c=="s" and stage=="IDLE" then
     if countOnline()~=N then note="Il faut 5 tortues en ligne."; return end
     for i=1,N do
       if peers[i].status.session then note="Tortue deja en mission!"; return end
@@ -102,6 +129,10 @@ local function accept(sender,m)
   if type(m)~="table" or m.kind~="status" then return end
   local i=m.slot
   if type(i)~="number" or i%1~=0 or i<1 or i>N then return end
+  if fleet and sender~=fleet.workers[i] then
+    note="ID refuse pour T"..i.." : "..sender
+    return
+  end
   local p=peers[i]
   for j=1,N do
     if j~=i and peers[j] and peers[j].id==sender then return end
@@ -112,6 +143,10 @@ local function accept(sender,m)
       note="Doublon T"..i.." : ID "..sender;return
     end
     peers[i]={id=sender,seen=clock(),status=m}
+  elseif stage=="COMPLETE" and p and p.id==sender and not m.session then
+    -- Un service relance apres COMPLETE indique qu'il a efface son journal.
+    -- Conserver le bilan de mission et memoriser la prochaine connexion.
+    p.nextReady={id=sender,seen=clock(),status=m}
   elseif p and p.id==sender then
     -- Pendant une mission, ne jamais remplacer l'identite d'un worker.
     if m.session~=mission then return end
@@ -451,7 +486,7 @@ local function draw(t)
     if bodyMax>=8 then row(8,"Couche : "..(s.doneLayer or 0).."/"..layers,C.muted) end
     if bodyMax>=9 then row(9,"Volume : "..number(m.blocks),C.text) end
     if bodyMax>=10 then row(10,pos and ("X "..pos.x.."  Y "..pos.y.."  Z "..pos.z) or "Position non disponible",C.muted) end
-    if bodyMax>=11 then row(11,"ID radio : "..(m.peer and m.peer.id or "--"),C.muted) end
+    if bodyMax>=11 then row(11,"ID radio : "..(m.peer and m.peer.id or fleet and fleet.workers[selected] or "--"),C.muted) end
     if bodyMax>=12 then
       local a,fg=alert(selected);row(12,s.problem and a or (m.connected and "Liaison radio active" or "Liaison inactive"),fg)
     end
@@ -492,7 +527,7 @@ local function draw(t)
     if not single then row(h,"Fin de mission",C.amber) end
   else
     local buttons={
-      {"LANCER",colors.green,"s",stage=="IDLE"},
+      {stage=="COMPLETE" and (w>=40 and "NOUVELLE" or "NOUV.") or "LANCER",colors.green,"s",stage=="IDLE" or stage=="COMPLETE"},
       {"PAUSE",C.amber,"p",stage=="RUN" or stage=="RETURN"},
       {"REPRISE",C.blue,"r",stage=="PAUSE"},
       {"RETOUR",C.red,"h",layer>0 and (stage=="RUN" or stage=="PAUSE")}}

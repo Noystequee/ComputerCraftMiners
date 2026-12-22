@@ -1,6 +1,6 @@
 # ComputerCraftMiners
 
-Version 2.2.0 - Projet de Noystequee. Quarry synchronisee avec cinq tortues et un ordinateur central sous CC: Tweaked (CraftOS 1.9).
+Version 2.3.0 - Projet de Noystequee. Quarry synchronisee avec cinq tortues et un ordinateur central sous CC: Tweaked (CraftOS 1.9).
 
 ## Installation
 
@@ -31,30 +31,33 @@ L'API HTTP doit etre activee et raw.githubusercontent.com autorise dans la confi
 
 Toutes les tortues doivent regarder vers l'est (+X). Avec le placement compact par defaut, placez-les directement collees entre elles sur une ligne nord-sud. T1 doit etre celle le plus au nord (Z le plus petit).
 
-| Tortue | X | Y | Z |
-|---|---:|---:|---:|
-| 1 | 616 | 71 | 136 |
-| 2 | 616 | 71 | 137 |
-| 3 | 616 | 71 | 138 |
-| 4 | 616 | 71 | 139 |
-| 5 | 616 | 71 | 140 |
+| Tortue | ID ordinateur | X | Y | Z |
+|---|---:|---:|---:|---:|
+| 1 | 12 | 616 | 71 | 136 |
+| 2 | 13 | 616 | 71 | 137 |
+| 3 | 14 | 616 | 71 | 138 |
+| 4 | 15 | 616 | 71 | 139 |
+| 5 | 16 | 616 | 71 | 140 |
 
 Les cinq tortues se deploient automatiquement en commencant par T5, puis T4, T3, T2 et T1. Elles empruntent Y 72 une a la fois, sans creuser. Le minage ne commence qu'une fois toutes les bandes rejointes. En mode 30 blocs de large, les origines de bande sont Z 136, 142, 148, 154 et 160. Elles reviennent aux positions compactes initiales en fin de mission.
 
 Zone complete : 32 x 30 x 130 blocs, du niveau Y 70 a Y -59. 124 800 blocs potentiels. La profondeur compte les blocs sous la position initiale.
 
-## Demarrage
+## Demarrage automatique
 
-1. Sur le PC, executer `id` pour relever son ID.
+L'identification est definie dans `fleet.lua` : PC 11, tortues 12 a 16 (T1 a T5 dans cet ordre). Le PC refuse les identites non attribuees.
+
+1. Installer ou mettre a jour les six appareils une fois. Sur les tortues, l'installateur lance immediatement le service et ajoute un fichier dans `/startup/` pour les futurs demarrages. Aucun mouvement n'est autorise avant le lancement d'une mission.
 2. Sur le PC, executer `quarry 10 30 6` pour le premier essai.
-3. Sur chaque tortue, executer `worker 1 12`, `worker 2 12`, etc. jusqu'a `worker 5 12`. Remplacer 12 par l'ID reel du PC (11 pour le chantier actuel). Le numero et l'ID sont memorises pour les prochains lancements; utiliser `worker` sans arguments ensuite.
-4. Mettre du charbon dans le slot 1 et precharger le carburant des tortues.
-5. Quand les cinq sont connectees, toucher LANCER sur le moniteur.
-6. Apres le retour complet, lancer `quarry` pour la grande zone et relancer les cinq workers.
+3. Verifier que les cinq tortues apparaissent en ligne. Mettre du charbon dans le slot 1 et precharger le carburant.
+4. Appuyer sur LANCER. Apres le retour complet, les tortues se reconnectent automatiquement.
+5. Le bouton NOUVELLE ouvre une nouvelle mission, puis LANCER la demarre. Choisir la grande zone dans l'onglet Configuration.
+
+Un ordinateur Minecraft eteint ne peut pas etre allume a distance par Rednet sans fil : il doit etre allume pour que son service demarre. Pour reprendre apres un arret volontaire du service, executer `worker` ou redemarrer la tortue. Ctrl+T permet d'interrompre le service et d'acceder au terminal lorsqu'aucune mission n'est active.
 
 L'interface propose trois onglets : vue generale, flotte et configuration. On peut consulter les fiches des tortues en les touchant, et choisir la zone de test ou la grande zone avant le lancement. Le retour final demande une confirmation.
 
-Raccourcis PC : 1/2/3 (onglets), S (lancer), P (pause), R (reprise), H (retour), O/N (confirmer/annuler).
+Raccourcis PC : 1/2/3 (onglets), S (lancer/nouvelle mission), P (pause), R (reprise), H (retour), O/N (confirmer/annuler).
 
 ## Configuration et mise a jour
 
@@ -66,7 +69,7 @@ Pour mettre a jour une installation, apres avoir termine la mission et fait rent
 update
 ```
 
-La configuration du PC et les identifiants des tortues sont preserves. Mettre a jour les six appareils ensemble avant une nouvelle mission.
+La configuration personnelle du PC est preservee. Les identifiants sont synchronises depuis fleet.lua. Mettre a jour les six appareils ensemble avant une nouvelle mission. Sur une tortue inactive, Ctrl+T puis update; le service se relance tout seul. Les fichiers de sauvegarde du service sont stockes hors du dossier startup pour ne jamais etre executes au demarrage.
 
 ## Securite et limites
 
@@ -79,7 +82,7 @@ La configuration du PC et les identifiants des tortues sont preserves. Mettre a 
 - En mode compact, un changement de largeur ne modifie pas les positions de depart physiques, mais modifie les bandes. En mode bandes, il faut repositionner les tortues.
 - Le placement est calcule sans GPS : verifier les positions et l'orientation reelles avant le lancement.
 - Durant le deploiement, seul PAUSE est disponible; attendre la fin du deploiement avant de demander le retour.
-- Le protocole radio V2 necessite la mise a jour de tous les appareils.
+- Le protocole radio V3 necessite la mise a jour de tous les appareils.
 - Les libelles du jeu sont en francais ASCII pour la compatibilite CraftOS.
 
 ## Recuperation apres un blocage de la version 2.1

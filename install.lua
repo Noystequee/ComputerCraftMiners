@@ -26,8 +26,10 @@ local function checksum(s)
 end
 local function backupName(path)
   local n=0
-  local candidate=path..".bak"
-  while fs.exists(candidate) do n=n+1;candidate=path..".bak."..n end
+  -- Les sauvegardes ne doivent jamais etre placees dans le repertoire startup.
+  local base=path:sub(1,9)=="/startup/" and "/ComputerCraftMiners-startup" or path
+  local candidate=base..".bak"
+  while fs.exists(candidate) do n=n+1;candidate=base..".bak."..n end
   return candidate
 end
 local function write(path,s)
@@ -43,9 +45,13 @@ local function main()
   if type(manifest)~="table" or type(manifest.version)~="string" or not manifest.version:match("^[%w%.%-]+$") or type(manifest.files)~="table" then
     fail("Manifeste invalide.")
   end
-  local files={{remote="install.lua",dest="/install"},{remote="update.lua",dest="/update"}}
+  local files={{remote="install.lua",dest="/install"},{remote="update.lua",dest="/update"},{remote="fleet.lua",dest="/fleet.lua"}}
   if role=="tortue" then
+    if fs.exists("/startup") and not fs.isDir("/startup") then
+      fail("Un fichier /startup existe deja. Le conserver et le renommer en /startup.lua avant installation.")
+    end
     files[#files+1]={remote="worker.lua",dest="/worker"}
+    files[#files+1]={remote="startup-worker.lua",dest="/startup/ComputerCraftMiners.lua"}
   else
     files[#files+1]={remote="quarry.lua",dest="/quarry"}
     if not fs.exists("/config.lua") then files[#files+1]={remote="config.lua",dest="/config.lua"} end
@@ -64,6 +70,7 @@ local function main()
   -- Rien n'est modifie tant que tous les fichiers ne sont pas verifies.
   if active() then fail("Mission active detectee, installation annulee.") end
   local ok,why=pcall(function()
+    if role=="tortue" and not fs.exists("/startup") then fs.makeDir("/startup") end
     for _,item in ipairs(files) do
       if fs.exists(item.dest) then
         item.backup=backupName(item.dest)
@@ -88,15 +95,20 @@ local function main()
   end
   print("Installation terminee - version "..manifest.version)
   if role=="tortue" then
-    print("Premier lancement : worker <numero> <ID PC>")
-    print("Ensuite : worker")
+    print("Demarrage automatique active.")
+    print("La tortue utilise son ID defini dans /fleet.lua.")
+    print("Ctrl+T : retour au terminal pour une mise a jour.")
   else
     print("Lancer : quarry")
     print("Petit test : quarry 10 30 6")
     print("ID du PC : "..os.getComputerID())
   end
   print("Pour une prochaine mise a jour : update")
-  if role=="ordinateur" then print("Configuration personnelle : /config.lua") end
+  if role=="ordinateur" then print("Configuration personnelle : /config.lua")
+  else
+    -- L'installation lance le service immediatement, sans reboot.
+    shell.run("/startup/ComputerCraftMiners.lua")
+  end
 end
 local ok,why=pcall(main)
 if not ok then print("ERREUR : "..tostring(why)) end
