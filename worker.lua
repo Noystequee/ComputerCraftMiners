@@ -1,4 +1,4 @@
--- ComputerCraftMiners | Noystequee | Tortue v2.1 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Tortue v2.2 - CC:Tweaked / CraftOS 1.9
 -- Usage: worker <numero 1-5> <ID du PC central>
 local args={...}
 local slot,pc=tonumber(args[1]),tonumber(args[2])
@@ -10,7 +10,7 @@ if not args[1] and fs.exists(SETTINGS) then
 end
 assert(slot and slot%1==0 and slot>=1 and slot<=5,"Usage: worker <1-5> <ID PC>")
 assert(pc and pc>=0 and pc%1==0,"ID PC requis")
-local P="quarry-v1"
+local P="quarry-v2"
 local LOCK="quarry-worker.lock"
 if fs.exists(LOCK) then
   print("Position non garantie apres arret.")
@@ -26,7 +26,8 @@ if args[1] then
   f.write(textutils.serialize({slot=slot,pc=pc}));f.close()
 end
 local ctrl,last=nil,-100
-local session,cfg,home,pos,initialised
+local session,cfg,home,start,pos,initialised
+local deployed=false
 local dir=0 -- 0 est, 1 sud, 2 ouest, 3 nord
 local seq,doneLayer,blocks=0,0,0
 local phase,problem="READY",nil
@@ -43,7 +44,7 @@ local function checkpoint()
   if not initialised then return end
   local f=assert(fs.open(LOCK,"w"))
   f.write(textutils.serialize({session=session,slot=slot,config=cfg,
-    home=home,lastKnownPosition=pos,direction=dir,layer=currentLayer,
+    home=home,start=start,deployed=deployed,lastKnownPosition=pos,direction=dir,layer=currentLayer,
     doneLayer=doneLayer,covered=blocks,phase=phase,wantDock=want}))
   f.close()
 end
@@ -52,12 +53,12 @@ local function report()
   rednet.send(pc,{kind="status",slot=slot,session=session,seq=seq,
     phase=phase,problem=problem,doneLayer=doneLayer,blocks=blocks,
     fuel=turtle.getFuelLevel(),free=freeSlots(),want=want,finished=finished,
-    fatal=fatal,pos=pos},P)
+    fatal=fatal,pos=pos,deployed=deployed},P)
 end
 local function setPhase(s,p)
   if phase~=s or problem~=p then
     phase,problem=s,p
-    local labels={READY="PRETE",MINING="EXCAVATION",WAIT="ATTENTE",SYNC="SYNCHRONISATION",
+    local labels={DEPLOYWAIT="ATTENTE DE PLACEMENT",DEPLOY="DEPLOIEMENT",READY="PRETE",MINING="EXCAVATION",WAIT="ATTENTE",SYNC="SYNCHRONISATION",
       QUEUE="FILE DE DEPOT",["TO CHEST"]="VERS COFFRE",DEPOSIT="DEPOT",
       BACK="RETOUR AU POSTE",HOME="RENTREE",FUEL="CARBURANT",BLOCK="OBSTACLE",
       CHEST="COFFRE",ERROR="ERREUR"}
@@ -236,7 +237,7 @@ local function dump()
 end
 local function deposit(final)
   local saved=copy(pos);local savedDir=dir
-  local dest=final and home or saved
+  local dest=final and start or saved
   ensureFuel(chestDist(saved)+chestDist(dest)+3,true)
   acquire()
   setPhase("TO CHEST")
@@ -257,7 +258,7 @@ end
 local function service()
   guard(false)
   local d=chestDist(pos)
-  ensureFuel(3*d+chestDist(home)+18,false)
+  ensureFuel(3*d+chestDist(start)+18,false)
   if freeSlots()<=2 then deposit(false) end
   setPhase("MINING")
   guard(false)
@@ -301,6 +302,23 @@ local function mine()
     while ctrl.layer<=l do guard(false);sleep(0.25) end
   end
 end
+local function deploy()
+  setPhase("DEPLOYWAIT")
+  while ctrl.deploySlot~=slot do guard(true);sleep(0.25) end
+  guard(true)
+  setPhase("DEPLOY")
+  -- Un seul worker est autorise a traverser le corridor aerien.
+  -- La position initiale physique ne doit jamais etre confondue avec la bande.
+  if pos.z~=home.z then
+    ensureFuel(math.abs(pos.z-home.z)+2+chestDist(home)+chestDist(start)+5,true)
+    vertical(cfg.y+1,false,true)
+    horizontal(home.x,home.z,false,true)
+    vertical(home.y,false,true)
+    face(0,true)
+  end
+  deployed=true;checkpoint();setPhase("WAIT");report()
+  while ctrl.layer<1 do guard(true);sleep(0.25) end
+end
 local function main()
   print("T"..slot.." | PC "..pc.." | ID "..os.getComputerID())
   print("Attente du PC. Orientation EST obligatoire.")
@@ -310,9 +328,13 @@ local function main()
   local q,r=math.floor(cfg.width/5),cfg.width%5
   cfg.band=q+(slot<=r and 1 or 0)
   home={x=cfg.x,y=cfg.y,z=cfg.z+(slot-1)*q+math.min(slot-1,r)}
-  pos=copy(home)
+  assert(cfg.placement=="compact" or cfg.placement=="bandes","Configuration de placement inconnue")
+  start={x=cfg.x,y=cfg.y,z=cfg.placement=="compact" and cfg.z+slot-1 or home.z}
+  pos=copy(start)
   initialised=true;checkpoint();report()
-  print(("Origine attendue: %d %d %d"):format(pos.x,pos.y,pos.z))
+  print(("Origine physique attendue: %d %d %d"):format(pos.x,pos.y,pos.z))
+  print(("Bande attribuee: X %d Z %d a %d"):format(home.x,home.z,home.z+cfg.band-1))
+  deploy()
   local ok,why=pcall(mine)
   if not ok and why~=RETURN then error(why,0) end
   deposit(true)

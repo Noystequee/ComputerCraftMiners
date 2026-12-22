@@ -1,11 +1,11 @@
--- ComputerCraftMiners | Noystequee | Quarry v2.1 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Quarry v2.2 - CC:Tweaked / CraftOS 1.9
 -- Usage: quarry [longueur X] [largeur Z] [profondeur]
--- Compatible avec worker.lua V1. Tous les libelles sont en francais ASCII.
+-- Le deploiement automatique utilise le protocole radio V2.
 local args = {...}
-local P = "quarry-v1"
+local P = "quarry-v2"
 local N = 5
 local cfg = {x=616,y=71,z=136,cx=607,cy=71,cz=140,
-             length=32,width=30,depth=130}
+             length=32,width=30,depth=130,placement="compact"}
 -- La configuration personnelle reste intacte lors des mises a jour.
 if fs.exists("/config.lua") then
   local custom=assert(loadfile("/config.lua"))()
@@ -15,6 +15,7 @@ end
 for _,k in ipairs({"x","y","z","cx","cy","cz","length","width","depth"}) do
   assert(type(cfg[k])=="number" and cfg[k]==math.floor(cfg[k]),"Parametre invalide : "..k)
 end
+assert(cfg.placement=="compact" or cfg.placement=="bandes","placement : compact ou bandes")
 assert(cfg.length>=1 and cfg.width>=N and cfg.depth>=1 and cfg.y-cfg.depth>=-59,"Dimensions config.lua invalides")
 local presets={length=cfg.length,width=cfg.width,depth=cfg.depth}
 local LOCK = "quarry.lock"
@@ -45,7 +46,8 @@ local mission=tostring(os.getComputerID())..":"..tostring(os.epoch("utc"))
 local peers={}
 local stage="IDLE"
 local previous="RUN"
-local layer=1
+local layer=0
+local deploySlot=nil
 local layers=math.ceil(cfg.depth/3)
 local owner,grantSeq=nil,nil
 local note="En attente des 5 tortues."
@@ -65,7 +67,7 @@ end
 local function writeLock()
   local f=assert(fs.open(LOCK,"w"))
   f.write(textutils.serialize({session=mission,config=cfg,
-     stage=stage,layer=layer,owner=owner,peers=peers}))
+     stage=stage,layer=layer,deploySlot=deploySlot,owner=owner,peers=peers}))
   f.close()
 end
 local function pause(why)
@@ -82,7 +84,7 @@ local function command(c)
     for i=1,N do
       if peers[i].status.session then note="Tortue deja en mission!"; return end
     end
-    stage="RUN"; note="Mission lancee."; writeLock()
+    stage="RUN"; layer=0;deploySlot=N;note="Deploiement : T"..deploySlot;writeLock()
   elseif c=="p" then pause("Pause manuelle.")
   elseif c=="r" and stage=="PAUSE" then
     if countOnline()~=N then note="Reconnexion requise."; return end
@@ -91,6 +93,7 @@ local function command(c)
     end
     stage=previous; note="Reprise.";writeLock()
   elseif c=="h" and (stage=="RUN" or stage=="PAUSE" or stage=="RETURN") then
+    if layer==0 then note="Attendre la fin du deploiement.";return end
     if countOnline()~=N then note="Retour: reconnecter les 5.";return end
     stage="RETURN";previous="RETURN";note="Retour final + depot.";writeLock()
   end
@@ -132,7 +135,7 @@ local function tick()
         owner=nil;grantSeq=nil;writeLock()
       end
     end
-    if not owner and (stage=="RUN" or stage=="RETURN") then
+    if layer>0 and not owner and (stage=="RUN" or stage=="RETURN") then
       for i=1,N do
         local m=peers[i].status
         if online(peers[i]) and m.session==mission and m.want then
@@ -140,7 +143,18 @@ local function tick()
         end
       end
     end
-    if stage=="RUN" then
+    -- Deploiement sequentiel du bord exterieur vers l'origine : 5,4,3,2,1.
+    -- Aucun minage, aucun autre trajet Y+1 tant que la formation n'est pas complete.
+    if stage=="RUN" and layer==0 then
+      local m=peers[deploySlot].status
+      if m.session==mission and m.deployed then
+        deploySlot=deploySlot-1
+        if deploySlot==0 then
+          deploySlot=nil;layer=1;note="Formation prete : couche 1/"..layers
+        else note="Deploiement : T"..deploySlot end
+        writeLock()
+      end
+    elseif stage=="RUN" then
       local all=true
       for i=1,N do
         local m=peers[i].status
@@ -170,12 +184,12 @@ local function tick()
     if p then
       rednet.send(p.id,{kind="control",slot=i,
        session=stage~="IDLE" and mission or nil,
-       mode=stage,config=cfg,layer=layer,owner=owner},P)
+       mode=stage,config=cfg,layer=layer,deploySlot=deploySlot,owner=owner},P)
     end
   end
 end
 
--- Interface responsive : le protocole radio V1 reste inchange.
+-- Interface responsive : deploiement et progression.
 -- Palette 16 couleurs, compatible terminal avance et moniteur avance.
 local C={bg=colors.black,panel=colors.gray,muted=colors.lightGray,
   text=colors.white,accent=colors.cyan,green=colors.lime,blue=colors.lightBlue,
@@ -206,6 +220,7 @@ local selected=1
 local confirmReturn=false
 local hitboxes={}
 local phaseFR={
+  DEPLOYWAIT={"Attente placement","PLACE"},DEPLOY={"Deploiement","PLACE"},
   READY={"Prete","PRETE"},MINING={"Excavation","MINE"},
   WAIT={"En attente","ATTENTE"},SYNC={"Synchronisation","SYNC"},
   QUEUE={"File de depot","FILE"},["TO CHEST"]={"Vers coffre","COFFRE"},
@@ -216,8 +231,12 @@ local phaseFR={
 }
 local stageFR={IDLE="EN ATTENTE",RUN="EXCAVATION",PAUSE="EN PAUSE",
   RETURN="RAPATRIEMENT",COMPLETE="TERMINE"}
+local function stageLabel()
+  if stage=="RUN" and layer==0 then return "DEPLOIEMENT" end
+  return stageFR[stage]
+end
 local function stageColor()
-  return stage=="RUN" and C.green or stage=="PAUSE" and C.amber
+  return stage=="RUN" and (layer==0 and C.blue or C.green) or stage=="PAUSE" and C.amber
     or stage=="RETURN" and C.blue or stage=="COMPLETE" and C.green or C.accent
 end
 local function number(n)
@@ -291,7 +310,7 @@ local function action(a)
   end
   if confirmReturn then return end
   if a=="h" then
-    if stage=="RUN" or stage=="PAUSE" then confirmReturn=true end
+    if layer>0 and (stage=="RUN" or stage=="PAUSE") then confirmReturn=true end
     return
   end
   command(a)
@@ -381,14 +400,14 @@ local function draw(t)
       local metrics={
         {"VOLUME TRAITE",number(done),C.accent},
         {"TORTUES",stage=="COMPLETE" and homeCount.." / 5 rentrees" or connected.." / 5 en ligne",(connected==N or homeCount==N) and C.green or C.amber},
-        {"COUCHE",layer.." / "..layers,C.blue}
+        {"COUCHE",layer==0 and (deploySlot and ("Placement T"..deploySlot) or "Attente") or (layer.." / "..layers),C.blue}
       }
       for i,m in ipairs(metrics) do
         local x=(i-1)*a+1;local len=i==3 and w-x+1 or a-1
         paint(x,4,len," "..m[1],C.muted,C.panel)
         paint(x,5,len," "..m[2],m[3],C.panel)
       end
-      paint(1,6,w," "..stageFR[stage].." | "..cfg.length.."x"..cfg.width.."x"..cfg.depth.." | "..number(volume).." blocs",stageColor())
+      paint(1,6,w," "..stageLabel().." | "..cfg.length.."x"..cfg.width.."x"..cfg.depth.." | "..number(volume).." blocs",stageColor())
       bar(1,7,w-7,percent);paint(w-5,7,6,string.format("%3d%%",percent),C.accent)
       if w>=50 then row(8," ID   PROGRESSION     ETAT             CARB.   INV.",C.muted)
       else row(8," ID   PROGRES      ETAT",C.muted) end
@@ -400,11 +419,11 @@ local function draw(t)
         if y+1<bodyMax then row(y+1," Toucher une tortue pour ouvrir sa fiche.",C.muted) end
       end
     else
-      row(3,stageFR[stage],stageColor())
+      row(3,stageLabel(),stageColor())
       bar(1,4,math.max(1,w-5),percent);paint(w-4,4,5,string.format("%3d%%",percent),C.accent)
       row(5,number(done).."/"..number(volume),C.text)
       row(6,(stage=="COMPLETE" and homeCount.." rentrees" or connected.."/5 en ligne"),(connected==N or homeCount==N) and C.green or C.amber)
-      row(7,"Couche "..layer.."/"..layers,C.blue)
+      row(7,layer==0 and (deploySlot and ("Placement T"..deploySlot) or "Attente") or ("Couche "..layer.."/"..layers),C.blue)
       if bodyMax>=8 then row(8,owner and ("Depot : T"..owner) or "Depot libre",C.muted) end
       if medium and bodyMax>=9 then row(9,cfg.length.." x "..cfg.width.." x "..cfg.depth.." blocs",C.muted) end
     end
@@ -446,13 +465,14 @@ local function draw(t)
       button(left+1,6,w-left,"GRANDE",C.bar,"large")
     else row(6,"Zone verrouillee",C.amber) end
     row(7,"ID PC : "..os.getComputerID(),C.muted)
-    if bodyMax>=8 then row(8,"Depart : EST (+X)",C.text) end
+    if bodyMax>=8 then row(8,"EST | "..(cfg.placement=="compact" and "collees" or "bandes"),C.text) end
     if bodyMax>=9 then row(9,"Origines : X "..cfg.x.." | Y "..cfg.y,C.muted) end
     if bodyMax>=14 then
       local q,r=math.floor(cfg.width/N),cfg.width%N
       for i=1,N do
         local z=cfg.z+(i-1)*q+math.min(i-1,r)
-        row(9+i," T"..i.." : Z "..z.."  ("..band(i).." blocs de large)",C.text)
+        local startZ=cfg.placement=="compact" and cfg.z+i-1 or z
+        row(9+i," T"..i.." : Z "..startZ.." -> "..z.." | bande "..band(i),C.text)
       end
     end
     if bodyMax>=16 then row(16," Test : petite zone | Grande : config.lua",C.muted) end
@@ -475,7 +495,7 @@ local function draw(t)
       {"LANCER",colors.green,"s",stage=="IDLE"},
       {"PAUSE",C.amber,"p",stage=="RUN" or stage=="RETURN"},
       {"REPRISE",C.blue,"r",stage=="PAUSE"},
-      {"RETOUR",C.red,"h",stage=="RUN" or stage=="PAUSE"}}
+      {"RETOUR",C.red,"h",layer>0 and (stage=="RUN" or stage=="PAUSE")}}
     for i,b in ipairs(buttons) do
       local cols=single and 4 or 2
       local col=(i-1)%cols;local yy=footer+math.floor((i-1)/cols)
