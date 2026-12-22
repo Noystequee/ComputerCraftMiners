@@ -1,6 +1,6 @@
 -- ComputerCraftMiners | Noystequee
 -- Installation automatique sur un ordinateur ou une tortue CC:Tweaked.
-local BASE="https://raw.githubusercontent.com/Noystequee/ComputerCraftMiners/main/"
+local BASE="https://raw.githubusercontent.com/Noystequee/ComputerCraftMiners/d42f1389e82c4bf884c70f090a8b2a8899a3c4c9/"
 local MIN_VERSION="2.5.1"
 local nonce=tostring(os.epoch and os.epoch("utc") or os.clock()).."_"..tostring(os.getComputerID())
 local role=turtle and "tortue" or "ordinateur"
