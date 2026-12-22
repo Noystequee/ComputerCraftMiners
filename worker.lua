@@ -1,4 +1,4 @@
--- ComputerCraftMiners | Noystequee | Tortue v2.5 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Tortue v2.5.1 - CC:Tweaked / CraftOS 1.9
 -- Usage: worker <numero 1-5> <ID du PC central>
 local args={...}
 local slot,pc=tonumber(args[1]),tonumber(args[2])
@@ -412,7 +412,8 @@ local function deploy()
   while ctrl.layer<1 do guard(true);sleep(0.25) end
 end
 local function main()
-  print("T"..slot.." | PC "..pc.." | ID "..os.getComputerID())
+  print("QUARRY 2.5.1 | T"..slot)
+  print("PC "..pc.." | ID "..os.getComputerID())
   print("Connexion automatique au PC. Orientation EST obligatoire.")
   -- Les messages COMPLETE d'une ancienne mission ne peuvent jamais redeclencher le minage.
   while not ctrl or not ctrl.session or ctrl.layer~=0

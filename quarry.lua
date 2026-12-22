@@ -1,4 +1,4 @@
--- ComputerCraftMiners | Noystequee | Quarry v2.5 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Quarry v2.5.1 - CC:Tweaked / CraftOS 1.9
 -- Usage: quarry [longueur X] [largeur Z] [profondeur]
 -- Identification automatique des cinq tortues, protocole radio V5.
 local args = {...}
@@ -448,10 +448,10 @@ local function draw(t)
   if color then t.setBackgroundColor(C.bg);t.setTextColor(C.text) end
   t.clear()
   if wide then
-    row(1,"  QUARRY  /  Centre de controle",C.text,C.panel)
+    row(1,"  QUARRY 2.5.1 / Centre de controle",C.text,C.panel)
     local id="PC "..os.getComputerID()
     paint(w-#id,1,#id+1,id,C.muted,C.panel)
-  else row(1,w>=22 and " QUARRY | Pilotage" or " QUARRY",C.accent,C.panel) end
+  else row(1,w>=22 and " QUARRY 2.5.1" or " Q 2.5.1",C.accent,C.panel) end
 
   -- Barre de navigation tactile.
   local third=math.floor(w/3)

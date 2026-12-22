@@ -1,5 +1,5 @@
 {
-  "version": "2.5.0",
+  "version": "2.5.1",
   "files": {
     "config.lua": {
       "size": 405,
@@ -14,20 +14,20 @@
       "adler32": 2902963328
     },
     "install.lua": {
-      "size": 5092,
-      "adler32": 2555416673
+      "size": 5614,
+      "adler32": 3653253363
     },
     "quarry.lua": {
-      "size": 27892,
-      "adler32": 2095707451
+      "size": 27894,
+      "adler32": 3799511826
     },
     "update.lua": {
-      "size": 741,
-      "adler32": 3619096501
+      "size": 810,
+      "adler32": 1102126867
     },
     "worker.lua": {
-      "size": 16743,
-      "adler32": 2203884743
+      "size": 16765,
+      "adler32": 1856676490
     }
   }
 }

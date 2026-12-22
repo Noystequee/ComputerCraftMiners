@@ -1,6 +1,6 @@
 # ComputerCraftMiners
 
-Version 2.5.0 — Projet de Noystequee. Quarry synchronisée pour cinq tortues et un PC central sous CC: Tweaked (CraftOS 1.9).
+Version 2.5.1 — Projet de Noystequee. Quarry synchronisée pour cinq tortues et un PC central sous CC: Tweaked (CraftOS 1.9).
 
 ## Installation et mise à jour
 
@@ -13,8 +13,10 @@ update
 Pour une nouvelle installation ou pour remplacer un ancien installateur :
 
 ```sh
-wget run https://raw.githubusercontent.com/Noystequee/ComputerCraftMiners/main/install.lua
+wget run https://raw.githubusercontent.com/Noystequee/ComputerCraftMiners/main/install-2.5.1.lua
 ```
+
+L'installateur versionné télécharge les fichiers de la révision 2.5.1 directement, sans dépendre du cache de la branche main. Les appareils affichent le numéro 2.5.1 au démarrage ou sur le tableau de bord.
 
 L'installateur détecte le PC ou la tortue, vérifie les tailles, les sommes de contrôle et la syntaxe des scripts, puis sauvegarde les anciens fichiers. Il installe le service de démarrage automatique sur les tortues et le lance immédiatement. Les cinq tortues se connectent automatiquement au PC 11, sans commande individuelle de lancement. L'API HTTP doit être activée sur le serveur et raw.githubusercontent.com autorisé.
 

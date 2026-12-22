@@ -1,6 +1,8 @@
 -- ComputerCraftMiners | Noystequee
 -- Installation automatique sur un ordinateur ou une tortue CC:Tweaked.
 local BASE="https://raw.githubusercontent.com/Noystequee/ComputerCraftMiners/main/"
+local MIN_VERSION="2.5.1"
+local nonce=tostring(os.epoch and os.epoch("utc") or os.clock()).."_"..tostring(os.getComputerID())
 local role=turtle and "tortue" or "ordinateur"
 local function fail(msg) error(msg,0) end
 local function archiveLocks()
@@ -18,7 +20,7 @@ local function archiveLocks()
 end
 local function download(name,version)
   if not http or not http.get then fail("HTTP est desactive sur ce serveur.") end
-  local url=BASE..name..(version and ("?v="..version) or "")
+  local url=BASE..name.."?fresh="..nonce..(version and ("&v="..version) or "")
   local response,why,failed=http.get(url,{["Cache-Control"]="no-cache"})
   if not response then
     if failed then failed.close() end
@@ -53,6 +55,15 @@ local function main()
   if type(manifest)~="table" or type(manifest.version)~="string" or not manifest.version:match("^[%w%.%-]+$") or type(manifest.files)~="table" then
     fail("Manifeste invalide.")
   end
+  local function code(v)
+    local a,b,c=v:match("^(%d+)%.(%d+)%.(%d+)$")
+    if not a then return 0 end
+    return tonumber(a)*1000000+tonumber(b)*1000+tonumber(c)
+  end
+  if code(manifest.version)<code(MIN_VERSION) then
+    fail("Version recue "..manifest.version.." trop ancienne. Reessayer avec l'installateur versionne.")
+  end
+  print("Version recue : "..manifest.version)
   local files={{remote="install.lua",dest="/install"},{remote="update.lua",dest="/update"},{remote="fleet.lua",dest="/fleet.lua"}}
   if role=="tortue" then
     if fs.exists("/startup") and not fs.isDir("/startup") then
@@ -108,7 +119,7 @@ local function main()
     print("Ctrl+T : retour au terminal pour une mise a jour.")
   else
     print("Lancer : quarry")
-    print("Petit test : quarry 10 30 6")
+    print("Controle : quarry controle")
     print("ID du PC : "..os.getComputerID())
   end
   print("Pour une prochaine mise a jour : update")

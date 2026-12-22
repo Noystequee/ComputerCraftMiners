@@ -1,7 +1,7 @@
 -- ComputerCraftMiners | Noystequee
 -- Mise a jour depuis le depot public.
 if not http or not http.get then print("HTTP desactive.");return end
-local url="https://raw.githubusercontent.com/Noystequee/ComputerCraftMiners/main/install.lua"
+local url="https://raw.githubusercontent.com/Noystequee/ComputerCraftMiners/main/install.lua?fresh="..tostring(os.epoch("utc")).."_"..tostring(os.getComputerID())
 local response,why,failed=http.get(url,{["Cache-Control"]="no-cache"})
 if not response then
   if failed then failed.close() end
