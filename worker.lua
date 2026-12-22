@@ -1,4 +1,4 @@
--- ComputerCraftMiners | Noystequee | Tortue v2.3 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Tortue v2.4 - CC:Tweaked / CraftOS 1.9
 -- Usage: worker <numero 1-5> <ID du PC central>
 local args={...}
 local slot,pc=tonumber(args[1]),tonumber(args[2])
@@ -19,13 +19,19 @@ elseif not args[1] and fs.exists(SETTINGS) then
 end
 assert(slot and slot%1==0 and slot>=1 and slot<=5,"Usage: worker <1-5> <ID PC>")
 assert(pc and pc>=0 and pc%1==0,"ID PC requis")
-local P="quarry-v3"
+local P="quarry-v4"
 local LOCK="quarry-worker.lock"
-if fs.exists(LOCK) then
-  print("Position non garantie apres arret.")
-  print("Lire quarry-worker.lock; recuperation manuelle necessaire.")
-  return
+local RECOVERY="quarry-worker.recovery"
+local function archiveLock()
+  if not fs.exists(LOCK) then return end
+  local dest=LOCK..".bak";local i=0
+  while fs.exists(dest) do i=i+1;dest=LOCK..".bak."..i end
+  local marker=assert(fs.open(RECOVERY,"w"));marker.write("Position a confirmer apres interruption");marker.close()
+  fs.move(LOCK,dest)
+  print("Ancien journal archive. Attente de la confirmation du PC.")
 end
+archiveLock()
+local needsReset=fs.exists(RECOVERY)
 assert(turtle,"Ce programme exige une turtle")
 assert(peripheral.getType("right")=="modem","Modem a droite requis")
 assert(peripheral.call("right","isWireless"),"Modem sans fil requis")
@@ -39,7 +45,10 @@ local session,cfg,home,start,pos,initialised
 local deployed=false
 local dir=0 -- 0 est, 1 sud, 2 ouest, 3 nord
 local seq,doneLayer,blocks=0,0,0
-local phase,problem="READY",nil
+local phase,problem=needsReset and "RECOVERY" or "READY",nil
+local blocked
+local flightY,flightCeiling
+local anchorVerified=false
 local want,finished,fatal=false,false,false
 local currentLayer=0
 local RETURN={}
@@ -62,12 +71,13 @@ local function report()
   rednet.send(pc,{kind="status",slot=slot,session=session,seq=seq,
     phase=phase,problem=problem,doneLayer=doneLayer,blocks=blocks,
     fuel=turtle.getFuelLevel(),free=freeSlots(),want=want,finished=finished,
-    fatal=fatal,pos=pos,deployed=deployed},P)
+    fatal=fatal,pos=pos,deployed=deployed,needsReset=needsReset,blocked=blocked,anchorVerified=anchorVerified},P)
 end
 local function setPhase(s,p)
+  if s~="BLOCK" then blocked=nil end
   if phase~=s or problem~=p then
     phase,problem=s,p
-    local labels={DEPLOYWAIT="ATTENTE DE PLACEMENT",DEPLOY="DEPLOIEMENT",READY="PRETE",MINING="EXCAVATION",WAIT="ATTENTE",SYNC="SYNCHRONISATION",
+    local labels={ANCHOR="RECHERCHE DU COFFRE REPERE",ANCHORFAIL="COFFRE REPERE ABSENT",RECOVERY="POSITION A CONFIRMER",DEPLOYWAIT="ATTENTE DE PLACEMENT",DEPLOY="DEPLOIEMENT",READY="PRETE",MINING="EXCAVATION",WAIT="ATTENTE",SYNC="SYNCHRONISATION",
       QUEUE="FILE DE DEPOT",["TO CHEST"]="VERS COFFRE",DEPOSIT="DEPOT",
       BACK="RETOUR AU POSTE",HOME="RENTREE",FUEL="CARBURANT",BLOCK="OBSTACLE",
       CHEST="COFFRE",ERROR="ERREUR"}
@@ -108,7 +118,7 @@ local function waitProblem(label,msg,transit)
 end
 local function fuelItem()
   local d=turtle.getItemDetail(1)
-  return d and (d.name=="minecraft:coal" or d.name=="minecraft:charcoal")
+  return d and (d.name=="minecraft:coal" or d.name=="minecraft:charcoal" or d.name=="minecraft:coal_block")
 end
 local function ensureFuel(n,transit)
   while true do
@@ -121,12 +131,12 @@ local function ensureFuel(n,transit)
       turtle.select(2)
       if not ok then waitProblem("FUEL","Refuel impossible; slot 1",transit) end
     else
-      waitProblem("FUEL","Ajouter charbon au slot 1",transit)
+      waitProblem("FUEL","Ajouter charbon ou bloc de charbon au slot 1",transit)
     end
   end
 end
 local function chestDist(p)
-  return math.abs(p.x-cfg.cx)+math.abs(p.z-cfg.cz)+math.abs(p.y-(cfg.cy+1))
+  return math.abs(p.x-cfg.cx)+math.abs(p.z-cfg.cz)+math.abs(p.y-flightCeiling)+math.abs(flightCeiling-(cfg.cy+1))
 end
 local function copy(p) return {x=p.x,y=p.y,z=p.z} end
 local function workingVolume(x,y,z)
@@ -146,6 +156,14 @@ local function target(which)
   else p.x=p.x+dx[dir];p.z=p.z+dz[dir] end
   return p
 end
+local directions={forward="Devant",up="Dessus",down="Dessous"}
+local function blockProblem(which,why,transit,p,name)
+  local ok,data=steps[which].inspect()
+  name=name or (ok and data.name or nil)
+  local short=name and name:gsub("^minecraft:","") or "aucun bloc detecte"
+  blocked={direction=directions[which],target=p,block=name,reason=tostring(why or "Mouvement obstrue")}
+  waitProblem("BLOCK",directions[which].." : "..short,transit)
+end
 local function protected(name)
   return name=="minecraft:bedrock" or name:find("turtle",1,true)
       or name:find("chest",1,true) or name:find("barrel",1,true)
@@ -158,12 +176,50 @@ local function clear(which,transit)
     guard(transit)
     local ok,data=s.inspect()
     if ok and protected(data.name) then
-      waitProblem("BLOCK","Bloc protege: "..data.name,transit)
+      blockProblem(which,"Bloc protege",transit,p,data.name)
     else
       turtle.select(2)
       local dug,why=s.dig()
-      if not dug then waitProblem("BLOCK",tostring(why),transit)
+      if not dug then blockProblem(which,why,transit,p)
       else sleep(0.05) end
+    end
+  end
+end
+local naturalGround={
+  ["minecraft:grass_block"]=true,["minecraft:dirt"]=true,["minecraft:coarse_dirt"]=true,
+  ["minecraft:rooted_dirt"]=true,["minecraft:podzol"]=true,["minecraft:mycelium"]=true,
+  ["minecraft:sand"]=true,["minecraft:red_sand"]=true,["minecraft:gravel"]=true,
+  ["minecraft:clay"]=true,["minecraft:stone"]=true,
+  ["minecraft:deepslate"]=true,["minecraft:moss_block"]=true,["minecraft:mud"]=true,
+  ["minecraft:snow"]=true,["minecraft:snow_block"]=true,["minecraft:dirt_path"]=true
+}
+local function isNatural(name)
+  return naturalGround[name] or name:match("^minecraft:.*_leaves$")~=nil
+end
+local function accessAllowed(p,access)
+  if p.y>flightCeiling then return false end
+  if access=="band" then
+    return p.y>=cfg.y and p.x>=home.x and p.x<home.x+cfg.length
+      and p.z>=home.z and p.z<home.z+cfg.band
+  elseif access=="start" then
+    return p.y>=start.y and p.x==start.x and p.z==start.z
+  elseif access=="chest" then
+    return p.y>cfg.cy and p.x==cfg.cx and p.z==cfg.cz
+  end
+  return false
+end
+local function clearAccess(which,transit,p,access)
+  assert(which~="forward" and accessAllowed(p,access),"Acces hors zone")
+  local s=steps[which]
+  while s.detect() do
+    guard(transit)
+    local ok,data=s.inspect()
+    if not ok or protected(data.name) or not isNatural(data.name) then
+      blockProblem(which,"Bloc non naturel protege",transit,p,ok and data.name or nil)
+    else
+      turtle.select(2)
+      local dug,why=s.dig()
+      if not dug then blockProblem(which,why,transit,p,data.name) else sleep(0.05) end
     end
   end
 end
@@ -178,15 +234,20 @@ local function face(wanted,transit)
     else waitProblem("BLOCK",tostring(why),transit) end
   end
 end
-local function move(which,allowDig,transit)
-  local p=target(which)
+local function move(which,allowDig,transit,access)
+  local p=target(which);local previousPhase=phase
   while true do
     guard(transit)
     ensureFuel(1,transit)
-    if allowDig then clear(which,transit) end
+    if allowDig then clear(which,transit)
+    elseif access and accessAllowed(p,access) then clearAccess(which,transit,p,access) end
     local ok,why=steps[which].move()
-    if ok then pos=p;checkpoint();return end
-    waitProblem("BLOCK",tostring(why or "Trajet obstrue"),transit)
+    if ok then
+      pos=p;checkpoint()
+      if phase=="BLOCK" and previousPhase~="BLOCK" then setPhase(previousPhase) end
+      return
+    end
+    blockProblem(which,why,transit,p)
   end
 end
 local function horizontal(x,z,mayDig,transit)
@@ -199,12 +260,35 @@ local function horizontal(x,z,mayDig,transit)
     move("forward",mayDig,transit)
   end
 end
-local function vertical(y,mayDig,transit)
+local function vertical(y,mayDig,transit,access)
   while pos.y~=y do
     local which=pos.y<y and "up" or "down"
     local p=target(which)
-    move(which,mayDig and workingVolume(p.x,p.y,p.z),transit)
+    move(which,mayDig and workingVolume(p.x,p.y,p.z),transit,access)
   end
+end
+-- Trajets aeriens : monter pour contourner un obstacle, jamais le creuser.
+local function flyStep()
+  local previousPhase=phase
+  while true do
+    guard(true);ensureFuel(1,true)
+    local p=target("forward")
+    local ok,why=turtle.forward()
+    if ok then
+      pos=p;checkpoint()
+      if phase=="BLOCK" and previousPhase~="BLOCK" then setPhase(previousPhase) end
+      return
+    end
+    if pos.y<flightCeiling and not turtle.detectUp() then
+      local up,upWhy=turtle.up()
+      if up then pos=target("up");checkpoint()
+      else blockProblem("up",upWhy,true,target("up")) end
+    else blockProblem("forward",why,true,p) end
+  end
+end
+local function flyHorizontal(x,z)
+  while pos.x~=x do face(pos.x<x and 0 or 2,true);flyStep() end
+  while pos.z~=z do face(pos.z<z and 1 or 3,true);flyStep() end
 end
 
 -- Chemin de depot: un seul worker au-dessus de la zone (Y=72).
@@ -250,13 +334,15 @@ local function deposit(final)
   ensureFuel(chestDist(saved)+chestDist(dest)+3,true)
   acquire()
   setPhase("TO CHEST")
-  vertical(cfg.cy+1,true,true)
-  horizontal(cfg.cx,cfg.cz,false,true)
+  vertical(flightY,true,true,"band")
+  flyHorizontal(cfg.cx,cfg.cz)
+  vertical(cfg.cy+1,false,true,"chest")
   setPhase("DEPOSIT")
   dump()
   setPhase("BACK")
-  horizontal(dest.x,dest.z,false,true)
-  vertical(dest.y,not final,true)
+  vertical(flightY,false,true,"chest")
+  flyHorizontal(dest.x,dest.z)
+  vertical(dest.y,not final,true,final and "start" or "band")
   face(final and 0 or savedDir,true)
   release()
   setPhase(final and "HOME" or "MINING")
@@ -311,20 +397,73 @@ local function mine()
     while ctrl.layer<=l do guard(false);sleep(0.25) end
   end
 end
+-- Localisation sans GPS : le coffre commun est un repere physique de coordonnees
+-- connues. Le scan est limite, sans creuser ni vider de ressources.
+local function probeChest()
+  local low=cfg.cy-(cfg.anchorHeightRange or 4)
+  while pos.y>=low do
+    guard(true);ensureFuel(1,true)
+    local found,b=turtle.inspectDown()
+    if found then
+      if b.name:find("chest",1,true) or b.name:find("barrel",1,true) then return true end
+      return false
+    end
+    if pos.y==low then return false end
+    local ok=turtle.down()
+    if not ok then return false end
+    pos=target("down");checkpoint()
+  end
+  return false
+end
+local function calibrateAnchor()
+  setPhase("ANCHOR")
+  local radius=cfg.anchorRadius or 2
+  local hRange=cfg.anchorHeightRange or 4
+  -- Reserve suffisante pour rechercher, se deployer puis revenir.
+  ensureFuel(chestDist(start)*2+2*(2*radius+1)^2*(flightCeiling-cfg.cy+hRange+2)+20,true)
+  vertical(flightY,false,true,"start")
+  local candidates={{dx=0,dz=0}}
+  for r=1,radius do
+    for dx=-r,r do for dz=-r,r do
+      if math.max(math.abs(dx),math.abs(dz))==r then
+        candidates[#candidates+1]={dx=dx,dz=dz}
+      end
+    end end
+  end
+  for _,c in ipairs(candidates) do
+    guard(true)
+    if pos.y<flightY then vertical(flightY,false,true) end
+    flyHorizontal(cfg.cx+c.dx,cfg.cz+c.dz)
+    if probeChest() then
+      local dx,dy,dz=cfg.cx-pos.x,cfg.cy+1-pos.y,cfg.cz-pos.z
+      if math.abs(dx)<=radius and math.abs(dz)<=radius and math.abs(dy)<=hRange then
+        start={x=start.x+dx,y=start.y+dy,z=start.z+dz}
+        pos={x=cfg.cx,y=cfg.cy+1,z=cfg.cz}
+        anchorVerified=true
+        checkpoint()
+        print(("Calibrage coffre : ecart X%+d Y%+d Z%+d"):format(dx,dy,dz))
+        report()
+        return
+      end
+    end
+  end
+  if pos.y<flightY then vertical(flightY,false,true) end
+  setPhase("ANCHORFAIL","Coffre introuvable : verifier EST et zone de depart")
+  while true do guard(true);sleep(1) end
+end
 local function deploy()
   setPhase("DEPLOYWAIT")
   while ctrl.deploySlot~=slot do guard(true);sleep(0.25) end
   guard(true)
+  calibrateAnchor()
   setPhase("DEPLOY")
   -- Un seul worker est autorise a traverser le corridor aerien.
   -- La position initiale physique ne doit jamais etre confondue avec la bande.
-  if pos.z~=home.z then
-    ensureFuel(math.abs(pos.z-home.z)+2+chestDist(home)+chestDist(start)+5,true)
-    vertical(cfg.y+1,false,true)
-    horizontal(home.x,home.z,false,true)
-    vertical(home.y,false,true)
-    face(0,true)
-  end
+  ensureFuel(chestDist(home)+chestDist(start)+5,true)
+  vertical(flightY,false,true,"chest")
+  flyHorizontal(home.x,home.z)
+  vertical(home.y,false,true,"band")
+  face(0,true)
   deployed=true;checkpoint();setPhase("WAIT");report()
   while ctrl.layer<1 do guard(true);sleep(0.25) end
 end
@@ -333,16 +472,21 @@ local function main()
   print("Connexion automatique au PC. Orientation EST obligatoire.")
   -- Les messages COMPLETE d'une ancienne mission ne peuvent jamais redeclencher le minage.
   while not ctrl or not ctrl.session or ctrl.layer~=0
-      or (ctrl.mode~="RUN" and ctrl.mode~="PAUSE") do sleep(0.25) end
+      or (ctrl.mode~="RUN" and ctrl.mode~="PAUSE")
+      or (needsReset and not ctrl.resetApproved) do sleep(0.25) end
   session=ctrl.session
   cfg=ctrl.config
+  flightY=cfg.y+(cfg.transitHeight or 5)
+  flightCeiling=flightY+8
   local q,r=math.floor(cfg.width/5),cfg.width%5
   cfg.band=q+(slot<=r and 1 or 0)
   home={x=cfg.x,y=cfg.y,z=cfg.z+(slot-1)*q+math.min(slot-1,r)}
   assert(cfg.placement=="compact" or cfg.placement=="bandes","Configuration de placement inconnue")
   start={x=cfg.x,y=cfg.y,z=cfg.placement=="compact" and cfg.z+slot-1 or home.z}
   pos=copy(start)
-  initialised=true;checkpoint();report()
+  initialised=true;checkpoint()
+  if needsReset then fs.delete(RECOVERY);needsReset=false end
+  report()
   print(("Origine physique attendue: %d %d %d"):format(pos.x,pos.y,pos.z))
   print(("Bande attribuee: X %d Z %d a %d"):format(home.x,home.z,home.z+cfg.band-1))
   deploy()

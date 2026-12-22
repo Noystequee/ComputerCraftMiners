@@ -1,33 +1,33 @@
 {
-  "version": "2.3.0",
+  "version": "2.4.0",
   "files": {
     "config.lua": {
-      "size": 353,
-      "adler32": 3464522956
+      "size": 560,
+      "adler32": 1196600483
     },
     "fleet.lua": {
       "size": 164,
       "adler32": 2652517937
     },
     "startup-worker.lua": {
-      "size": 678,
-      "adler32": 2090331239
+      "size": 515,
+      "adler32": 2902963328
     },
     "install.lua": {
-      "size": 4936,
-      "adler32": 703752319
+      "size": 5092,
+      "adler32": 2555416673
     },
     "quarry.lua": {
-      "size": 24611,
-      "adler32": 4044069368
+      "size": 26492,
+      "adler32": 796137260
     },
     "update.lua": {
-      "size": 958,
-      "adler32": 3107476240
+      "size": 741,
+      "adler32": 3619096501
     },
     "worker.lua": {
-      "size": 12661,
-      "adler32": 3248109401
+      "size": 18576,
+      "adler32": 2291397491
     }
   }
 }

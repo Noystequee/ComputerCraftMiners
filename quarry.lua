@@ -1,8 +1,8 @@
--- ComputerCraftMiners | Noystequee | Quarry v2.3 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Quarry v2.4 - CC:Tweaked / CraftOS 1.9
 -- Usage: quarry [longueur X] [largeur Z] [profondeur]
--- Identification automatique des cinq tortues, protocole radio V3.
+-- Identification automatique des cinq tortues, protocole radio V4.
 local args = {...}
-local P = "quarry-v3"
+local P = "quarry-v4"
 local N = 5
 local fleet
 if fs.exists("/fleet.lua") then
@@ -17,26 +17,32 @@ if fs.exists("/fleet.lua") then
   end
 end
 local cfg = {x=616,y=71,z=136,cx=607,cy=71,cz=140,
-             length=32,width=30,depth=130,placement="compact"}
+             length=32,width=30,depth=130,placement="compact",transitHeight=5,anchorRadius=2,anchorHeightRange=4}
 -- La configuration personnelle reste intacte lors des mises a jour.
 if fs.exists("/config.lua") then
   local custom=assert(loadfile("/config.lua"))()
   assert(type(custom)=="table","config.lua doit retourner une table")
   for k in pairs(cfg) do if custom[k]~=nil then cfg[k]=custom[k] end end
 end
-for _,k in ipairs({"x","y","z","cx","cy","cz","length","width","depth"}) do
+for _,k in ipairs({"x","y","z","cx","cy","cz","length","width","depth","transitHeight","anchorRadius","anchorHeightRange"}) do
   assert(type(cfg[k])=="number" and cfg[k]==math.floor(cfg[k]),"Parametre invalide : "..k)
 end
+assert(cfg.anchorRadius>=0 and cfg.anchorRadius<=4 and cfg.anchorHeightRange>=1 and cfg.anchorHeightRange<=8,"Rayon de reperage invalide")
+assert(cfg.transitHeight>=2 and cfg.transitHeight<=32,"Hauteur transit : 2 a 32")
 assert(cfg.placement=="compact" or cfg.placement=="bandes","placement : compact ou bandes")
 assert(cfg.length>=1 and cfg.width>=N and cfg.depth>=1 and cfg.y-cfg.depth>=-59,"Dimensions config.lua invalides")
 local presets={length=cfg.length,width=cfg.width,depth=cfg.depth}
 local LOCK = "quarry.lock"
+local RECOVERY = "quarry.recovery"
 if fs.exists(LOCK) then
-  print("Mission precedente non terminee.")
-  print("Ne pas redemarrer avant recuperation des 5 turtles.")
-  print("Voir les fichiers quarry.lock et quarry-worker.lock.")
-  return
+  local dest=LOCK..".bak";local i=0
+  while fs.exists(dest) do i=i+1;dest=LOCK..".bak."..i end
+  local marker=assert(fs.open(RECOVERY,"w"));marker.write("Position a confirmer apres interruption");marker.close()
+  fs.move(LOCK,dest)
+  print("Ancien journal archive. Confirmation avant nouvelle mission.")
 end
+local needsReset=fs.exists(RECOVERY)
+local resetApproved=false
 for i,k in ipairs({"length","width","depth"}) do
   if args[i] then cfg[k]=tonumber(args[i]) end
   if not cfg[k] or cfg[k]~=math.floor(cfg[k]) or cfg[k]<1 then
@@ -67,7 +73,7 @@ local layer=0
 local deploySlot=nil
 local layers=math.ceil(cfg.depth/3)
 local owner,grantSeq=nil,nil
-local note="En attente des 5 tortues."
+local note=needsReset and "Ancienne mission archivee. Verifier les origines." or "En attente des 5 tortues."
 local volume=cfg.length*cfg.width*cfg.depth
 local function band(i)
   local q,r=math.floor(cfg.width/N),cfg.width%N
@@ -80,6 +86,11 @@ local function countOnline()
   local n=0
   for i=1,N do if online(peers[i]) then n=n+1 end end
   return n
+end
+local function requiresReset()
+  if needsReset then return true end
+  for i=1,N do if peers[i] and peers[i].status.needsReset then return true end end
+  return false
 end
 local function writeLock()
   local f=assert(fs.open(LOCK,"w"))
@@ -95,7 +106,7 @@ local function pause(why)
     writeLock()
   end
 end
-local function command(c)
+local function command(c,confirmed)
   if c=="s" and stage=="COMPLETE" then
     for i=1,N do
       if not online(peers[i] and peers[i].nextReady) then
@@ -103,7 +114,7 @@ local function command(c)
       end
     end
     for i=1,N do peers[i]=peers[i].nextReady end
-    mission=newMissionID();stage="IDLE";previous="RUN";layer=0;deploySlot=nil;owner=nil;grantSeq=nil
+    mission=newMissionID();stage="IDLE";previous="RUN";layer=0;deploySlot=nil;owner=nil;grantSeq=nil;resetApproved=false
     note="Nouvelle mission prete. Verifier le placement."
     return
   elseif c=="s" and stage=="IDLE" then
@@ -111,7 +122,10 @@ local function command(c)
     for i=1,N do
       if peers[i].status.session then note="Tortue deja en mission!"; return end
     end
+    if requiresReset() and not confirmed then note="Confirmer les positions de depart.";return end
+    resetApproved=confirmed==true
     stage="RUN"; layer=0;deploySlot=N;note="Deploiement : T"..deploySlot;writeLock()
+    if needsReset then fs.delete(RECOVERY);needsReset=false end
   elseif c=="p" then pause("Pause manuelle.")
   elseif c=="r" and stage=="PAUSE" then
     if countOnline()~=N then note="Reconnexion requise."; return end
@@ -219,7 +233,7 @@ local function tick()
     if p then
       rednet.send(p.id,{kind="control",slot=i,
        session=stage~="IDLE" and mission or nil,
-       mode=stage,config=cfg,layer=layer,deploySlot=deploySlot,owner=owner},P)
+       mode=stage,config=cfg,layer=layer,deploySlot=deploySlot,owner=owner,resetApproved=resetApproved},P)
     end
   end
 end
@@ -253,8 +267,11 @@ applyPalette(mon)
 local page="dashboard"
 local selected=1
 local confirmReturn=false
+local confirmRecovery=false
 local hitboxes={}
 local phaseFR={
+  RECOVERY={"Position a confirmer","RESET"},
+  ANCHOR={"Recherche coffre","REPERE"},ANCHORFAIL={"Repere absent","REPERE"},
   DEPLOYWAIT={"Attente placement","PLACE"},DEPLOY={"Deploiement","PLACE"},
   READY={"Prete","PRETE"},MINING={"Excavation","MINE"},
   WAIT={"En attente","ATTENTE"},SYNC={"Synchronisation","SYNC"},
@@ -315,9 +332,9 @@ local function alert(only)
     if s.problem and (not only or i==only) then
       local msg=s.problem
       if s.fatal then msg="Erreur critique, intervention requise"
-      elseif s.phase=="FUEL" then msg="Ajouter du charbon au slot 1"
+      elseif s.phase=="FUEL" then msg="Charbon ou bloc de charbon slot 1"
       elseif s.phase=="CHEST" then msg="Verifier le coffre de depot"
-      elseif s.phase=="BLOCK" and not msg:find("Bloc protege",1,true) then msg="Passage obstrue : intervention requise" end
+      end
       return "T"..i.." : "..msg,C.amber
     end
   end
@@ -338,12 +355,14 @@ local function action(a)
   if a=="prev" then selected=(selected-2)%N+1;return end
   if a=="next" then selected=selected%N+1;return end
   if a=="test" or a=="large" then setPreset(a);return end
-  if a=="cancel" then confirmReturn=false;return end
+  if a=="cancel" then confirmReturn=false;confirmRecovery=false;return end
   if a=="confirm" then
-    if confirmReturn then confirmReturn=false;command("h") end
+    if confirmReturn then confirmReturn=false;command("h")
+    elseif confirmRecovery then confirmRecovery=false;command("s",true) end
     return
   end
-  if confirmReturn then return end
+  if confirmReturn or confirmRecovery then return end
+  if a=="s" and stage=="IDLE" and requiresReset() and countOnline()==N then confirmRecovery=true;return end
   if a=="h" then
     if layer>0 and (stage=="RUN" or stage=="PAUSE") then confirmReturn=true end
     return
@@ -490,6 +509,13 @@ local function draw(t)
     if bodyMax>=12 then
       local a,fg=alert(selected);row(12,s.problem and a or (m.connected and "Liaison radio active" or "Liaison inactive"),fg)
     end
+    if s.anchorVerified and bodyMax>=15 then row(15,"Position calibree au coffre",C.accent) end
+    if s.blocked then
+      local p=s.blocked.target
+      if bodyMax>=13 and p then row(13,"Cible : X"..p.x.." Y"..p.y.." Z"..p.z,C.amber) end
+      if bodyMax>=14 then row(14,"Cause : "..tostring(s.blocked.reason or ""),C.muted) end
+      if bodyMax<12 and bodyMax>=8 then row(8,s.problem or "Passage bloque",C.amber) end
+    end
   else
     row(3,(w<25 and "Zone:" or "Zone : ")..cfg.length.."x"..cfg.width.."x"..cfg.depth,C.accent)
     row(4,"Fond : Y "..(cfg.y-cfg.depth),C.text)
@@ -519,12 +545,12 @@ local function draw(t)
   elseif not wide and bodyMax>=9 and page=="dashboard" then
     local msg,fg=alert();row(bodyMax,msg,fg,C.panel)
   end
-  if confirmReturn then
-    row(footer-1,"Retour final ?",C.amber,C.panel)
+  if confirmReturn or confirmRecovery then
+    row(footer-1,confirmRecovery and (w>=25 and "Tortues aux origines exactes ?" or "TORTUES EN PLACE?") or "Retour final ?",C.amber,C.panel)
     local half=math.floor(w/2)
     button(1,footer,half,w>=25 and "CONFIRMER" or "OUI",C.red,"confirm")
     button(half+1,footer,w-half,w>=25 and "ANNULER" or "NON",C.nav,"cancel")
-    if not single then row(h,"Fin de mission",C.amber) end
+    if not single then row(h,confirmRecovery and "Retour origine" or "Fin de mission",C.amber) end
   else
     local buttons={
       {stage=="COMPLETE" and (w>=40 and "NOUVELLE" or "NOUV.") or "LANCER",colors.green,"s",stage=="IDLE" or stage=="COMPLETE"},

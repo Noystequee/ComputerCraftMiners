@@ -3,9 +3,18 @@
 local BASE="https://raw.githubusercontent.com/Noystequee/ComputerCraftMiners/main/"
 local role=turtle and "tortue" or "ordinateur"
 local function fail(msg) error(msg,0) end
-local function active()
-  return fs.exists("/quarry.lock") or fs.exists("/quarry-worker.lock")
-    or fs.exists("quarry.lock") or fs.exists("quarry-worker.lock")
+local function archiveLocks()
+  for _,stem in ipairs({"quarry","quarry-worker"}) do
+    local lock="/"..stem..".lock"
+    if fs.exists(lock) then
+      local backup=lock..".bak";local i=0
+      while fs.exists(backup) do i=i+1;backup=lock..".bak."..i end
+      local marker=assert(fs.open("/"..stem..".recovery","w"))
+      marker.write("Position a confirmer apres interruption");marker.close()
+      fs.move(lock,backup)
+      print("Journal archive : "..backup)
+    end
+  end
 end
 local function download(name,version)
   if not http or not http.get then fail("HTTP est desactive sur ce serveur.") end
@@ -38,7 +47,6 @@ local function write(path,s)
   if actual~=s then fail("Ecriture incomplete : "..path) end
 end
 local function main()
-  if active() then fail("Mission non terminee : effectuer le retour avant toute mise a jour.") end
   print("ComputerCraftMiners - "..role)
   print("Recherche de la version...")
   local manifest=textutils.unserializeJSON(download("manifest.json"))
@@ -68,7 +76,6 @@ local function main()
     if not fn then fail("Script invalide : "..tostring(why)) end
   end
   -- Rien n'est modifie tant que tous les fichiers ne sont pas verifies.
-  if active() then fail("Mission active detectee, installation annulee.") end
   local ok,why=pcall(function()
     if role=="tortue" and not fs.exists("/startup") then fs.makeDir("/startup") end
     for _,item in ipairs(files) do
@@ -93,6 +100,7 @@ local function main()
     end
     fail("Echec lors de l'installation : "..tostring(why)..". Verifier les sauvegardes .bak.")
   end
+  archiveLocks()
   print("Installation terminee - version "..manifest.version)
   if role=="tortue" then
     print("Demarrage automatique active.")
