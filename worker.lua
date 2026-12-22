@@ -1,7 +1,13 @@
--- QUARRY WORKER | CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Tortue v2.1 - CC:Tweaked / CraftOS 1.9
 -- Usage: worker <numero 1-5> <ID du PC central>
 local args={...}
 local slot,pc=tonumber(args[1]),tonumber(args[2])
+local SETTINGS="/quarry-tortue.cfg"
+if not args[1] and fs.exists(SETTINGS) then
+  local f=assert(fs.open(SETTINGS,"r"))
+  local saved=textutils.unserialize(f.readAll());f.close()
+  if type(saved)=="table" then slot,pc=saved.slot,saved.pc end
+end
 assert(slot and slot%1==0 and slot>=1 and slot<=5,"Usage: worker <1-5> <ID PC>")
 assert(pc and pc>=0 and pc%1==0,"ID PC requis")
 local P="quarry-v1"
@@ -15,6 +21,10 @@ assert(turtle,"Ce programme exige une turtle")
 assert(peripheral.getType("right")=="modem","Modem a droite requis")
 assert(peripheral.call("right","isWireless"),"Modem sans fil requis")
 rednet.open("right")
+if args[1] then
+  local f=assert(fs.open(SETTINGS,"w"))
+  f.write(textutils.serialize({slot=slot,pc=pc}));f.close()
+end
 local ctrl,last=nil,-100
 local session,cfg,home,pos,initialised
 local dir=0 -- 0 est, 1 sud, 2 ouest, 3 nord
@@ -47,7 +57,11 @@ end
 local function setPhase(s,p)
   if phase~=s or problem~=p then
     phase,problem=s,p
-    print(s..(p and (": "..p) or ""))
+    local labels={READY="PRETE",MINING="EXCAVATION",WAIT="ATTENTE",SYNC="SYNCHRONISATION",
+      QUEUE="FILE DE DEPOT",["TO CHEST"]="VERS COFFRE",DEPOSIT="DEPOT",
+      BACK="RETOUR AU POSTE",HOME="RENTREE",FUEL="CARBURANT",BLOCK="OBSTACLE",
+      CHEST="COFFRE",ERROR="ERREUR"}
+    print((labels[s] or s)..(p and (": "..p) or ""))
     report()
   end
 end
@@ -305,7 +319,7 @@ local function main()
   finished=true;checkpoint();report()
   while not ctrl or ctrl.mode~="COMPLETE" do sleep(0.25) end
   fs.delete(LOCK)
-  print("Mission terminee. Turtle a son point de depart, vers EST.")
+  print("Mission terminee. Tortue au point de depart, vers EST.")
 end
 local function run()
   local ok,why=pcall(main)

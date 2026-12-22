@@ -1,11 +1,22 @@
--- QUARRY | Tableau de bord FR v2 - CC:Tweaked / CraftOS 1.9
--- Usage: quarry_ui [longueur X] [largeur Z] [profondeur]
+-- ComputerCraftMiners | Noystequee | Quarry v2.1 - CC:Tweaked / CraftOS 1.9
+-- Usage: quarry [longueur X] [largeur Z] [profondeur]
 -- Compatible avec worker.lua V1. Tous les libelles sont en francais ASCII.
 local args = {...}
 local P = "quarry-v1"
 local N = 5
 local cfg = {x=616,y=71,z=136,cx=607,cy=71,cz=140,
              length=32,width=30,depth=130}
+-- La configuration personnelle reste intacte lors des mises a jour.
+if fs.exists("/config.lua") then
+  local custom=assert(loadfile("/config.lua"))()
+  assert(type(custom)=="table","config.lua doit retourner une table")
+  for k in pairs(cfg) do if custom[k]~=nil then cfg[k]=custom[k] end end
+end
+for _,k in ipairs({"x","y","z","cx","cy","cz","length","width","depth"}) do
+  assert(type(cfg[k])=="number" and cfg[k]==math.floor(cfg[k]),"Parametre invalide : "..k)
+end
+assert(cfg.length>=1 and cfg.width>=N and cfg.depth>=1 and cfg.y-cfg.depth>=-59,"Dimensions config.lua invalides")
+local presets={length=cfg.length,width=cfg.width,depth=cfg.depth}
 local LOCK = "quarry.lock"
 if fs.exists(LOCK) then
   print("Mission precedente non terminee.")
@@ -21,6 +32,8 @@ for i,k in ipairs({"length","width","depth"}) do
 end
 assert(cfg.width>=N,"Largeur minimum: 5")
 assert(cfg.y-cfg.depth>=-59,"Fond sous Y=-59 non autorise")
+assert(cfg.cy==cfg.y,"Le coffre doit etre au meme Y que les tortues au depart")
+assert(cfg.cx<cfg.x or cfg.cx>=cfg.x+math.max(cfg.length,presets.length) or cfg.cz<cfg.z or cfg.cz>=cfg.z+math.max(cfg.width,presets.width),"Coffre dans la zone de minage")
 assert(peripheral.getType("left")=="modem","Modem PC a gauche requis")
 assert(peripheral.call("left","isWireless"),"Modem sans fil requis")
 rednet.open("left")
@@ -258,8 +271,8 @@ local function alert(only)
 end
 local function setPreset(kind)
   if stage~="IDLE" then note="Dimensions verrouillees pendant une mission.";return end
-  if kind=="test" then cfg.length,cfg.width,cfg.depth=10,30,6
-  else cfg.length,cfg.width,cfg.depth=32,30,130 end
+  if kind=="test" then cfg.length,cfg.width,cfg.depth=math.min(10,presets.length),presets.width,math.min(6,presets.depth)
+  else cfg.length,cfg.width,cfg.depth=presets.length,presets.width,presets.depth end
   layers=math.ceil(cfg.depth/3);volume=cfg.length*cfg.width*cfg.depth
   note=kind=="test" and "Zone de test selectionnee." or "Grande quarry selectionnee."
 end
@@ -442,7 +455,7 @@ local function draw(t)
         row(9+i," T"..i.." : Z "..z.."  ("..band(i).." blocs de large)",C.text)
       end
     end
-    if bodyMax>=16 then row(16," Test : 10 x 30 x 6 | Grande : 32 x 30 x 130",C.muted) end
+    if bodyMax>=16 then row(16," Test : petite zone | Grande : config.lua",C.muted) end
   end
 
   -- Bandeau d'alerte sur les ecrans disposant de hauteur supplementaire.

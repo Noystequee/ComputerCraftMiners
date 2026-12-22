@@ -1,0 +1,25 @@
+{
+  "version": "2.1.0",
+  "files": {
+    "config.lua": {
+      "size": 289,
+      "adler32": 4163131791
+    },
+    "install.lua": {
+      "size": 4171,
+      "adler32": 863265527
+    },
+    "quarry.lua": {
+      "size": 21816,
+      "adler32": 2219246380
+    },
+    "update.lua": {
+      "size": 958,
+      "adler32": 3107476240
+    },
+    "worker.lua": {
+      "size": 10900,
+      "adler32": 3716671392
+    }
+  }
+}
