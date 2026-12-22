@@ -1,8 +1,10 @@
--- ComputerCraftMiners | Noystequee | Quarry v2.4 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Quarry v2.5 - CC:Tweaked / CraftOS 1.9
 -- Usage: quarry [longueur X] [largeur Z] [profondeur]
--- Identification automatique des cinq tortues, protocole radio V4.
+-- Identification automatique des cinq tortues, protocole radio V5.
 local args = {...}
-local P = "quarry-v4"
+local dryRun=args[1]=="controle"
+if dryRun then table.remove(args,1) end
+local P = "quarry-v5"
 local N = 5
 local fleet
 if fs.exists("/fleet.lua") then
@@ -16,19 +18,24 @@ if fs.exists("/fleet.lua") then
     ids[id]=true
   end
 end
-local cfg = {x=616,y=71,z=136,cx=607,cy=71,cz=140,
-             length=32,width=30,depth=130,placement="compact",transitHeight=5,anchorRadius=2,anchorHeightRange=4}
+local cfg = {x=610,y=71,z=149,cx=607,cy=71,cz=140,
+             length=32,width=30,depth=130,placement="compact",startSpacing=5,dryRun=dryRun}
 -- La configuration personnelle reste intacte lors des mises a jour.
 if fs.exists("/config.lua") then
   local custom=assert(loadfile("/config.lua"))()
   assert(type(custom)=="table","config.lua doit retourner une table")
-  for k in pairs(cfg) do if custom[k]~=nil then cfg[k]=custom[k] end end
+  for k in pairs(cfg) do if custom[k]~=nil and k~="dryRun" then cfg[k]=custom[k] end end
 end
-for _,k in ipairs({"x","y","z","cx","cy","cz","length","width","depth","transitHeight","anchorRadius","anchorHeightRange"}) do
+-- Les coordonnees physiques du chantier peuvent etre synchronisees depuis fleet.lua.
+if fleet and type(fleet.site)=="table" then
+  for _,k in ipairs({"x","y","z","cx","cy","cz","startSpacing"}) do
+    if fleet.site[k]~=nil then cfg[k]=fleet.site[k] end
+  end
+end
+for _,k in ipairs({"x","y","z","cx","cy","cz","length","width","depth","startSpacing"}) do
   assert(type(cfg[k])=="number" and cfg[k]==math.floor(cfg[k]),"Parametre invalide : "..k)
 end
-assert(cfg.anchorRadius>=0 and cfg.anchorRadius<=4 and cfg.anchorHeightRange>=1 and cfg.anchorHeightRange<=8,"Rayon de reperage invalide")
-assert(cfg.transitHeight>=2 and cfg.transitHeight<=32,"Hauteur transit : 2 a 32")
+assert(cfg.startSpacing>=1 and cfg.startSpacing<=32,"Espacement des tortues invalide")
 assert(cfg.placement=="compact" or cfg.placement=="bandes","placement : compact ou bandes")
 assert(cfg.length>=1 and cfg.width>=N and cfg.depth>=1 and cfg.y-cfg.depth>=-59,"Dimensions config.lua invalides")
 local presets={length=cfg.length,width=cfg.width,depth=cfg.depth}
@@ -51,7 +58,6 @@ for i,k in ipairs({"length","width","depth"}) do
 end
 assert(cfg.width>=N,"Largeur minimum: 5")
 assert(cfg.y-cfg.depth>=-59,"Fond sous Y=-59 non autorise")
-assert(cfg.cy==cfg.y,"Le coffre doit etre au meme Y que les tortues au depart")
 assert(cfg.cx<cfg.x or cfg.cx>=cfg.x+math.max(cfg.length,presets.length) or cfg.cz<cfg.z or cfg.cz>=cfg.z+math.max(cfg.width,presets.width),"Coffre dans la zone de minage")
 assert(peripheral.getType("left")=="modem","Modem PC a gauche requis")
 assert(peripheral.call("left","isWireless"),"Modem sans fil requis")
@@ -71,6 +77,8 @@ local stage="IDLE"
 local previous="RUN"
 local layer=0
 local deploySlot=nil
+local deployOrder,deployIndex={},0
+local blockedSince={}
 local layers=math.ceil(cfg.depth/3)
 local owner,grantSeq=nil,nil
 local note=needsReset and "Ancienne mission archivee. Verifier les origines." or "En attente des 5 tortues."
@@ -78,6 +86,28 @@ local volume=cfg.length*cfg.width*cfg.depth
 local function band(i)
   local q,r=math.floor(cfg.width/N),cfg.width%N
   return q+(i<=r and 1 or 0)
+end
+local function bandZ(i)
+  local q,r=math.floor(cfg.width/N),cfg.width%N
+  return cfg.z+(i-1)*q+math.min(i-1,r)
+end
+local function startZ(i)
+  return cfg.placement=="compact" and cfg.z+(i-1)*cfg.startSpacing or bandZ(i)
+end
+-- Ordonner les deplacements pour ne jamais prendre un emplacement occupe.
+local function planDeployment()
+  local occupied,remaining,order={},{},{}
+  for i=1,N do occupied[startZ(i)]=i;remaining[i]=true end
+  while #order<N do
+    local chosen
+    for i=N,1,-1 do
+      if remaining[i] and (not occupied[bandZ(i)] or occupied[bandZ(i)]==i) then chosen=i;break end
+    end
+    assert(chosen,"Formation impossible : positions de depart incompatibles")
+    occupied[startZ(chosen)]=nil;occupied[bandZ(chosen)]=chosen
+    remaining[chosen]=nil;order[#order+1]=chosen
+  end
+  return order
 end
 local function online(p)
   return p and clock()-p.seen<6
@@ -95,7 +125,7 @@ end
 local function writeLock()
   local f=assert(fs.open(LOCK,"w"))
   f.write(textutils.serialize({session=mission,config=cfg,
-     stage=stage,layer=layer,deploySlot=deploySlot,owner=owner,peers=peers}))
+     stage=stage,layer=layer,deploySlot=deploySlot,deployOrder=deployOrder,deployIndex=deployIndex,owner=owner,peers=peers}))
   f.close()
 end
 local function pause(why)
@@ -124,7 +154,8 @@ local function command(c,confirmed)
     end
     if requiresReset() and not confirmed then note="Confirmer les positions de depart.";return end
     resetApproved=confirmed==true
-    stage="RUN"; layer=0;deploySlot=N;note="Deploiement : T"..deploySlot;writeLock()
+    deployOrder=planDeployment();deployIndex=1;deploySlot=deployOrder[deployIndex]
+    stage="RUN";layer=0;blockedSince={};note="Deploiement : T"..deploySlot;writeLock()
     if needsReset then fs.delete(RECOVERY);needsReset=false end
   elseif c=="p" then pause("Pause manuelle.")
   elseif c=="r" and stage=="PAUSE" then
@@ -132,7 +163,7 @@ local function command(c,confirmed)
     for i=1,N do
       if peers[i].status.fatal then note="Erreur fatale: recuperation manuelle.";return end
     end
-    stage=previous; note="Reprise.";writeLock()
+    stage=previous;blockedSince={};note="Reprise.";writeLock()
   elseif c=="h" and (stage=="RUN" or stage=="PAUSE" or stage=="RETURN") then
     if layer==0 then note="Attendre la fin du deploiement.";return end
     if countOnline()~=N then note="Retour: reconnecter les 5.";return end
@@ -174,6 +205,10 @@ local function tick()
     for i=1,N do
       local m=peers[i].status
       if m.fatal then pause("Erreur T"..i..": recuperation requise.") end
+      if m.session==mission and m.problem and (m.phase=="BLOCK" or m.phase=="FUEL" or m.phase=="CHEST") then
+        blockedSince[i]=blockedSince[i] or clock()
+        if clock()-blockedSince[i]>=3 then pause("T"..i.." : "..m.problem) end
+      else blockedSince[i]=nil end
     end
   end
   if stage~="IDLE" and stage~="COMPLETE" then
@@ -192,14 +227,16 @@ local function tick()
         end
       end
     end
-    -- Deploiement sequentiel du bord exterieur vers l'origine : 5,4,3,2,1.
+    -- Deploiement sequentiel selon les emplacements libres.
     -- Aucun minage, aucun autre trajet Y+1 tant que la formation n'est pas complete.
     if stage=="RUN" and layer==0 then
       local m=peers[deploySlot].status
       if m.session==mission and m.deployed then
-        deploySlot=deploySlot-1
-        if deploySlot==0 then
-          deploySlot=nil;layer=1;note="Formation prete : couche 1/"..layers
+        deployIndex=deployIndex+1;deploySlot=deployOrder[deployIndex]
+        if not deploySlot then
+          layer=1
+          if cfg.dryRun then stage="RETURN";previous="RETURN";note="Controle sans minage : retour par le coffre."
+          else note="Formation prete : couche 1/"..layers end
         else note="Deploiement : T"..deploySlot end
         writeLock()
       end
@@ -271,7 +308,6 @@ local confirmRecovery=false
 local hitboxes={}
 local phaseFR={
   RECOVERY={"Position a confirmer","RESET"},
-  ANCHOR={"Recherche coffre","REPERE"},ANCHORFAIL={"Repere absent","REPERE"},
   DEPLOYWAIT={"Attente placement","PLACE"},DEPLOY={"Deploiement","PLACE"},
   READY={"Prete","PRETE"},MINING={"Excavation","MINE"},
   WAIT={"En attente","ATTENTE"},SYNC={"Synchronisation","SYNC"},
@@ -285,6 +321,7 @@ local stageFR={IDLE="EN ATTENTE",RUN="EXCAVATION",PAUSE="EN PAUSE",
   RETURN="RAPATRIEMENT",COMPLETE="TERMINE"}
 local function stageLabel()
   if stage=="RUN" and layer==0 then return "DEPLOIEMENT" end
+  if cfg.dryRun and stage=="IDLE" then return "CONTROLE SANS MINAGE" end
   return stageFR[stage]
 end
 local function stageColor()
@@ -509,7 +546,6 @@ local function draw(t)
     if bodyMax>=12 then
       local a,fg=alert(selected);row(12,s.problem and a or (m.connected and "Liaison radio active" or "Liaison inactive"),fg)
     end
-    if s.anchorVerified and bodyMax>=15 then row(15,"Position calibree au coffre",C.accent) end
     if s.blocked then
       local p=s.blocked.target
       if bodyMax>=13 and p then row(13,"Cible : X"..p.x.." Y"..p.y.." Z"..p.z,C.amber) end
@@ -526,14 +562,14 @@ local function draw(t)
       button(left+1,6,w-left,"GRANDE",C.bar,"large")
     else row(6,"Zone verrouillee",C.amber) end
     row(7,"ID PC : "..os.getComputerID(),C.muted)
-    if bodyMax>=8 then row(8,"EST | "..(cfg.placement=="compact" and "collees" or "bandes"),C.text) end
+    if bodyMax>=8 then row(8,"EST | "..(cfg.placement=="compact" and ("pas "..cfg.startSpacing) or "bandes"),C.text) end
     if bodyMax>=9 then row(9,"Origines : X "..cfg.x.." | Y "..cfg.y,C.muted) end
     if bodyMax>=14 then
       local q,r=math.floor(cfg.width/N),cfg.width%N
       for i=1,N do
         local z=cfg.z+(i-1)*q+math.min(i-1,r)
-        local startZ=cfg.placement=="compact" and cfg.z+i-1 or z
-        row(9+i," T"..i.." : Z "..startZ.." -> "..z.." | bande "..band(i),C.text)
+        local physical=startZ(i)
+        row(9+i," T"..i.." : Z "..physical.." -> "..z.." | bande "..band(i),C.text)
       end
     end
     if bodyMax>=16 then row(16," Test : petite zone | Grande : config.lua",C.muted) end
