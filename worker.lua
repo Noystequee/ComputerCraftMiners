@@ -1,4 +1,4 @@
--- ComputerCraftMiners | Noystequee | Tortue v2.5.1 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Tortue v2.6.0 - CC:Tweaked / CraftOS 1.9
 -- Usage: worker <numero 1-5> <ID du PC central>
 local args={...}
 local slot,pc=tonumber(args[1]),tonumber(args[2])
@@ -79,7 +79,7 @@ local function setPhase(s,p)
     phase,problem=s,p
     local labels={RECOVERY="POSITION A CONFIRMER",DEPLOYWAIT="ATTENTE DE PLACEMENT",DEPLOY="DEPLOIEMENT",READY="PRETE",MINING="EXCAVATION",WAIT="ATTENTE",SYNC="SYNCHRONISATION",
       QUEUE="FILE DE DEPOT",["TO CHEST"]="VERS COFFRE",DEPOSIT="DEPOT",
-      BACK="RETOUR AU POSTE",HOME="RENTREE",FUEL="CARBURANT",BLOCK="OBSTACLE",
+      BACK="RETOUR AU POSTE",DETOUR="CONTOURNEMENT HORIZONTAL",HOME="RENTREE",FUEL="CARBURANT",BLOCK="OBSTACLE",
       CHEST="COFFRE",ERROR="ERREUR"}
     print((labels[s] or s)..(p and (": "..p) or ""))
     report()
@@ -139,8 +139,9 @@ local function ensureFuel(n,transit)
     end
   end
 end
+local DETOUR_MARGIN,DETOUR_EXTRA,MAX_OBSTACLES=3,24,16
 local function chestDist(p)
-  return math.abs(p.x-cfg.cx)+math.abs(p.z-cfg.cz)+math.abs(p.y-flightCeiling)+math.abs(flightCeiling-(cfg.cy+1))
+  return math.abs(p.x-cfg.cx)+math.abs(p.z-cfg.cz)+math.abs(p.y-flightCeiling)+math.abs(flightCeiling-(cfg.cy+1))+DETOUR_EXTRA
 end
 local function copy(p) return {x=p.x,y=p.y,z=p.z} end
 local function workingVolume(x,y,z)
@@ -169,7 +170,7 @@ local function blockProblem(which,why,transit,p,name)
   waitProblem("BLOCK",directions[which].." : "..short,transit)
 end
 local function protected(name)
-  return name=="minecraft:bedrock" or name:find("turtle",1,true)
+  return name=="minecraft:bedrock" or name:find("^computercraft:") or name:find("turtle",1,true)
       or name:find("chest",1,true) or name:find("barrel",1,true)
 end
 local function clear(which,transit)
@@ -275,11 +276,90 @@ local function vertical(y,mayDig,transit,access)
     move(which,mayDig and workingVolume(p.x,p.y,p.z),transit,access)
   end
 end
--- Aucun changement automatique de hauteur pendant un trajet horizontal.
+-- Aucun changement de hauteur ni excavation pendant un trajet de depot.
+-- Le deploiement conserve son couloir autorise, sequentiel et de largeur fixe.
+local function gridKey(x,z) return x..":"..z end
+local function directPath(x,z)
+  local route={}
+  for i=1,math.abs(x-pos.x) do route[#route+1]=x>pos.x and 0 or 2 end
+  for i=1,math.abs(z-pos.z) do route[#route+1]=z>pos.z and 1 or 3 end
+  return route
+end
+-- Plus court chemin dans un rectangle borne, en excluant les obstacles observes.
+-- Les cases non observees sont testees au fur et a mesure, jamais creusees.
+local function findRoute(x,z,excluded,bounds)
+  local sk=gridKey(pos.x,pos.z);local goal=gridKey(x,z)
+  if excluded[goal] then return nil end
+  local q={{x=pos.x,z=pos.z,k=sk}};local nextIndex=1
+  local previous={[sk]=false};local moves={}
+  while nextIndex<=#q and nextIndex<=6000 do
+    local n=q[nextIndex];nextIndex=nextIndex+1
+    if n.k==goal then
+      local reversed={}
+      local k=goal
+      while previous[k] do reversed[#reversed+1]=moves[k];k=previous[k] end
+      local route={}
+      for i=#reversed,1,-1 do route[#route+1]=reversed[i] end
+      return route
+    end
+    local towardX=x>=n.x and 0 or 2
+    local towardZ=z>=n.z and 1 or 3
+    for _,d in ipairs({towardX,towardZ,(towardX+2)%4,(towardZ+2)%4}) do
+      local nx,nz=n.x+dx[d],n.z+dz[d];local nk=gridKey(nx,nz)
+      if nx>=bounds.x1 and nx<=bounds.x2 and nz>=bounds.z1 and nz<=bounds.z2
+         and not excluded[nk] and previous[nk]==nil then
+        previous[nk]=n.k;moves[nk]=d;q[#q+1]={x=nx,z=nz,k=nk}
+      end
+    end
+    if nextIndex%256==0 then sleep(0);guard(true) end
+  end
+  return nil
+end
+local function routePause(prior,obstacle)
+  blocked=obstacle
+  setPhase("BLOCK","Aucun detour horizontal sur : "..(obstacle.block or obstacle.reason))
+  -- Ne pas repartir au hasard : attendre la pause collective puis REPRISE.
+  while not ctrl or ctrl.mode~="PAUSE" do sleep(0.25) end
+  guard(true);setPhase(prior)
+end
 local function flyHorizontal(x,z,access)
   assert(pos.y==flightY,"Trajet horizontal hors niveau de transit")
-  while pos.x~=x do face(pos.x<x and 0 or 2,true);move("forward",false,true,access) end
-  while pos.z~=z do face(pos.z<z and 1 or 3,true);move("forward",false,true,access) end
+  if access=="deploy" then
+    for _,d in ipairs(directPath(x,z)) do face(d,true);move("forward",false,true,access) end
+    return
+  end
+  local prior=phase
+  while pos.x~=x or pos.z~=z do
+    local bounds={x1=math.min(pos.x,x)-DETOUR_MARGIN,x2=math.max(pos.x,x)+DETOUR_MARGIN,
+                  z1=math.min(pos.z,z)-DETOUR_MARGIN,z2=math.max(pos.z,z)+DETOUR_MARGIN}
+    local maxWalk=math.abs(pos.x-x)+math.abs(pos.z-z)+DETOUR_EXTRA
+    local route=directPath(x,z)
+    local excluded,walked,obstacles,lastObstacle={},0,0,nil
+    while route and walked+#route<=maxWalk and obstacles<=MAX_OBSTACLES do
+      local hit=false
+      for _,d in ipairs(route) do
+        guard(true);face(d,true);ensureFuel(1,true)
+        local p=target("forward")
+        local ok,why=turtle.forward()
+        if ok then
+          pos=p;walked=walked+1;checkpoint()
+        else
+          local seen,data=turtle.inspect()
+          lastObstacle={direction="Devant",target=p,block=seen and data.name or nil,
+            reason=tostring(why or "Mouvement obstrue")}
+          excluded[gridKey(p.x,p.z)]=true;obstacles=obstacles+1;hit=true
+          setPhase("DETOUR",lastObstacle.block or lastObstacle.reason)
+          break
+        end
+      end
+      if not hit then setPhase(prior);return end
+      if obstacles>=MAX_OBSTACLES then break end
+      route=findRoute(x,z,excluded,bounds)
+    end
+    -- La limite est stricte par tentative. Pas de nouvelle tentative avant REPRISE.
+    routePause(prior,lastObstacle or {direction="Devant",target={x=x,y=flightY,z=z},reason="Limite de detour"})
+  end
+  setPhase(prior)
 end
 
 -- Chemin de depot: un seul worker au-dessus de la zone (Y=72).
@@ -412,7 +492,7 @@ local function deploy()
   while ctrl.layer<1 do guard(true);sleep(0.25) end
 end
 local function main()
-  print("QUARRY 2.5.1 | T"..slot)
+  print("QUARRY 2.6.0 | T"..slot)
   print("PC "..pc.." | ID "..os.getComputerID())
   print("Connexion automatique au PC. Orientation EST obligatoire.")
   -- Les messages COMPLETE d'une ancienne mission ne peuvent jamais redeclencher le minage.

@@ -1,4 +1,4 @@
--- ComputerCraftMiners | Noystequee | Quarry v2.5.1 - CC:Tweaked / CraftOS 1.9
+-- ComputerCraftMiners | Noystequee | Quarry v2.6.0 - CC:Tweaked / CraftOS 1.9
 -- Usage: quarry [longueur X] [largeur Z] [profondeur]
 -- Identification automatique des cinq tortues, protocole radio V5.
 local args = {...}
@@ -312,7 +312,7 @@ local phaseFR={
   READY={"Prete","PRETE"},MINING={"Excavation","MINE"},
   WAIT={"En attente","ATTENTE"},SYNC={"Synchronisation","SYNC"},
   QUEUE={"File de depot","FILE"},["TO CHEST"]={"Vers coffre","COFFRE"},
-  DEPOSIT={"Dechargement","DEPOT"},BACK={"Retour au poste","RETOUR"},
+  DEPOSIT={"Dechargement","DEPOT"},DETOUR={"Contournement","DETOUR"},BACK={"Retour au poste","RETOUR"},
   HOME={"Rentree","RENTREE"},FUEL={"Carburant faible","CARB."},
   BLOCK={"Passage bloque","BLOQUE"},CHEST={"Coffre a verifier","PLEIN"},
   ERROR={"Erreur critique","ERREUR"}
@@ -448,10 +448,10 @@ local function draw(t)
   if color then t.setBackgroundColor(C.bg);t.setTextColor(C.text) end
   t.clear()
   if wide then
-    row(1,"  QUARRY 2.5.1 / Centre de controle",C.text,C.panel)
+    row(1,"  QUARRY 2.6.0 / Centre de controle",C.text,C.panel)
     local id="PC "..os.getComputerID()
     paint(w-#id,1,#id+1,id,C.muted,C.panel)
-  else row(1,w>=22 and " QUARRY 2.5.1" or " Q 2.5.1",C.accent,C.panel) end
+  else row(1,w>=22 and " QUARRY 2.6.0" or " Q 2.6.0",C.accent,C.panel) end
 
   -- Barre de navigation tactile.
   local third=math.floor(w/3)
